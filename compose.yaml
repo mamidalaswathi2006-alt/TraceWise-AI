@@ -1,0 +1,182 @@
+
+services:
+
+  postgres:
+    image: postgres:19
+    container_name: tracewise-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env}
+    volumes:
+      - postgres-data-v2:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - tracewise-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: tracewise-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - tracewise-network
+
+  backend:
+    image: tracewise-python:1.1
+    container_name: tracewise-backend
+    restart: unless-stopped
+    command: python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: "${DB_URL_SCHEME:-postgresql+psycopg}://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}"
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://jaeger:4318/v1/traces
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - tracewise-network
+
+  user-service:
+    image: tracewise-python:1.1
+    container_name: tracewise-user-service
+    restart: unless-stopped
+    command: python -m uvicorn user_service.main:app --host 0.0.0.0 --port 8003
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: "${DB_URL_SCHEME:-postgresql+psycopg}://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}"
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://jaeger:4318/v1/traces
+    ports:
+      - "8003:8003"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - tracewise-network
+
+  payment-service:
+    image: tracewise-python:1.1
+    container_name: tracewise-payment-service
+    restart: unless-stopped
+    command: python -m uvicorn payment_service.main:app --host 0.0.0.0 --port 8002
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: "${DB_URL_SCHEME:-postgresql+psycopg}://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}"
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://jaeger:4318/v1/traces
+    ports:
+      - "8002:8002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - tracewise-network
+
+  order-service:
+    image: tracewise-python:1.1
+    container_name: tracewise-order-service
+    restart: unless-stopped
+    command: python -m uvicorn order_service.main:app --host 0.0.0.0 --port 8001
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: "${DB_URL_SCHEME:-postgresql+psycopg}://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}"
+      USER_SERVICE_URL: http://user-service:8003
+      PAYMENT_SERVICE_URL: http://payment-service:8002
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://jaeger:4318/v1/traces
+    ports:
+      - "8001:8001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      user-service:
+        condition: service_started
+      payment-service:
+        condition: service_started
+    networks:
+      - tracewise-network
+
+  jaeger:
+    image: jaegertracing/jaeger:latest
+    container_name: jaeger
+    restart: unless-stopped
+    ports:
+      - "16686:16686"
+      - "4318:4318"
+    networks:
+      - tracewise-network
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: tracewise-prometheus
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+    depends_on:
+      - backend
+    networks:
+      - tracewise-network
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: tracewise-grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in .env}
+    volumes:
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+    networks:
+      - tracewise-network
+
+  frontend:
+    image: tracewise-frontend:1.1
+    container_name: tracewise-frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    networks:
+      - tracewise-network
+
+volumes:
+  postgres-data:
+  postgres-data-v2:
+  redis-data:
+  prometheus-data:
+    external: true
+    name: 0f709b50eb60e94418917cff9b30563bdedc1c558e82e6f70f8eeabcf43651ec
+  grafana-data:
+    external: true
+    name: tracewise-grafana-storage
+
+networks:
+  tracewise-network:
+    driver: bridge
