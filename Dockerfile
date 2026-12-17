@@ -1,4 +1,5 @@
 
+
 FROM python:3.12-slim
 
 WORKDIR /app
@@ -20,6 +21,6 @@ COPY order_service ./order_service
 COPY payment_service ./payment_service
 COPY user_service ./user_service
 
-EXPOSE 8000 8001 8002 8003
+EXPOSE 10000
 
-CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-10000}"]
