@@ -18,6 +18,7 @@ from app.api.routes import (
 )
 
 from app.monitoring.scheduler import scheduler
+from app.database.init_db import init_db
 
 from app.monitoring.prometheus_metrics import (
     REGISTRY,
@@ -30,6 +31,10 @@ from app.monitoring.prometheus_metrics import (
 # Application lifecycle
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Create missing database tables before monitoring starts.
+    init_db()
+    print("TraceWise database initialized successfully!")
+
     scheduler.start()
     print("TraceWise automatic monitoring started!")
 
