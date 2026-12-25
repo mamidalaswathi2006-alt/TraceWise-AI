@@ -1,10 +1,11 @@
-
 import time
 import httpx
 
 
 def check_service_health(base_url: str):
-    health_url = f"{base_url.rstrip('/')}/health"
+    normalized_url = base_url.rstrip("/")
+    health_url = f"{normalized_url}/health"
+
     start_time = time.perf_counter()
 
     try:
@@ -13,7 +14,16 @@ def check_service_health(base_url: str):
             timeout=5.0
         )
 
-        response_time = (time.perf_counter() - start_time) * 1000
+        # Fall back to the root endpoint when /health is unavailable.
+        if response.status_code in (404, 405):
+            response = httpx.get(
+                normalized_url,
+                timeout=5.0
+            )
+
+        response_time = (
+            time.perf_counter() - start_time
+        ) * 1000
 
         return {
             "status": "UP" if response.is_success else "DOWN",
@@ -22,7 +32,9 @@ def check_service_health(base_url: str):
         }
 
     except httpx.RequestError:
-        response_time = (time.perf_counter() - start_time) * 1000
+        response_time = (
+            time.perf_counter() - start_time
+        ) * 1000
 
         return {
             "status": "DOWN",
